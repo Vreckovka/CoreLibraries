@@ -66,11 +66,13 @@ namespace PCloudClient
             saveCredentials?.Invoke(credentials);
           }
 
-          await OpenConnection();
+          // Password logins go through the website's HTTPS login: only its login method accepts the
+          // e-mailed verification code and can mark this installation as a trusted device.
+          string token;
 
           try
           {
-            await Connection.login(credentials.Email, credentials.Password, credentials.DeviceId);
+            token = await PCloudWebLogin.LoginAsync(Host, credentials.Email, credentials.Password, credentials.DeviceId, Authentication.deviceInfoString);
           }
           catch (PCloudLoginCodeRequiredException) when (requestLoginCode != null)
           {
@@ -79,19 +81,19 @@ namespace PCloudClient
             if (string.IsNullOrEmpty(code))
               throw;
 
-            // pCloud closes the idle connection while the user reads the e-mail, so log in on a new one.
-            Connection.Dispose();
-            Connection = null;
-            await OpenConnection();
+            await PCloudWebLogin.CheckLoginCodeAsync(Host, credentials.Email, code);
 
-            await Connection.login(credentials.Email, credentials.Password, credentials.DeviceId, code);
+            token = await PCloudWebLogin.LoginAsync(Host, credentials.Email, credentials.Password, credentials.DeviceId, Authentication.deviceInfoString, code);
           }
 
-          if (!string.IsNullOrEmpty(Connection.authToken))
-          {
-            credentials.AuthToken = Connection.authToken;
-            saveCredentials?.Invoke(credentials);
-          }
+          // Save the token first: it is what spares the user another code on the next start.
+          credentials.AuthToken = token;
+          saveCredentials?.Invoke(credentials);
+
+          Connection = await Connection.open(IsSsl, Host, token);
+
+          if (!await Connection.verifyAuthToken())
+            throw new System.Security.Authentication.AuthenticationException("pCloud did not accept the token from its own login.");
 
           IsLoggedIn = true;
         }

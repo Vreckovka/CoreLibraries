@@ -73,7 +73,6 @@ namespace PCloudClient
 
     #region Login verification code
 
-    private static readonly HttpClient httpClient = new HttpClient();
     private readonly object credentialsFileLock = new object();
     private bool loginCodeDeclined;
 
@@ -91,7 +90,7 @@ namespace PCloudClient
 
       try
       {
-        await SendLoginCodeMail(loginInfo.Email);
+        await PCloudWebLogin.SendLoginCodeMailAsync(host, loginInfo.Email);
       }
       catch (Exception ex)
       {
@@ -105,29 +104,6 @@ namespace PCloudClient
         loginCodeDeclined = true;
 
       return code;
-    }
-
-    /// <summary>Asks pCloud to e-mail the "Verify login attempt" code, as its web login does.</summary>
-    private async Task SendLoginCodeMail(string email)
-    {
-      using var content = new FormUrlEncodedContent(new Dictionary<string, string>
-      {
-        ["email"] = email,
-        ["language"] = "en"
-      });
-
-      using var response = await httpClient.PostAsync($"https://{host}/user/sendemailtfamail", content);
-      response.EnsureSuccessStatusCode();
-
-      using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-      var root = json.RootElement;
-      var result = root.TryGetProperty("result", out var resultElement) ? resultElement.GetInt32() : -1;
-
-      if (result != 0)
-      {
-        var error = root.TryGetProperty("error", out var errorElement) ? errorElement.GetString() : null;
-        throw new PCloudApiException(result, $"pCloud did not send the login verification e-mail, code {result}: {error}");
-      }
     }
 
     private void SaveCredentials(LoginInfo loginInfo)
