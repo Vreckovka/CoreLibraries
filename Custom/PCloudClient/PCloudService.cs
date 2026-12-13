@@ -71,6 +71,76 @@ namespace PCloudClient
 
     #endregion
 
+    #region Login verification code
+
+    private static readonly HttpClient httpClient = new HttpClient();
+    private readonly object credentialsFileLock = new object();
+    private bool loginCodeDeclined;
+
+    /// <summary>
+    /// Shows the user that pCloud e-mailed a login verification code to the given address and returns the
+    /// code they entered, or null if they cancelled. Without it, logins that need the code fail.
+    /// </summary>
+    public Func<string, Task<string>> LoginCodeProvider { get; set; }
+
+    private async Task<string> RequestLoginCode(LoginInfo loginInfo)
+    {
+      // Do not e-mail a new code on every retry after the user dismissed the prompt.
+      if (LoginCodeProvider == null || loginCodeDeclined)
+        return null;
+
+      try
+      {
+        await SendLoginCodeMail(loginInfo.Email);
+      }
+      catch (Exception ex)
+      {
+        // pCloud may already have e-mailed a code for this attempt; still let the user enter it.
+        logger.Log(ex);
+      }
+
+      var code = await LoginCodeProvider(loginInfo.Email);
+
+      if (string.IsNullOrWhiteSpace(code))
+        loginCodeDeclined = true;
+
+      return code;
+    }
+
+    /// <summary>Asks pCloud to e-mail the "Verify login attempt" code, as its web login does.</summary>
+    private async Task SendLoginCodeMail(string email)
+    {
+      using var content = new FormUrlEncodedContent(new Dictionary<string, string>
+      {
+        ["email"] = email,
+        ["language"] = "en"
+      });
+
+      using var response = await httpClient.PostAsync($"https://{host}/user/sendemailtfamail", content);
+      response.EnsureSuccessStatusCode();
+
+      using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+      var root = json.RootElement;
+      var result = root.TryGetProperty("result", out var resultElement) ? resultElement.GetInt32() : -1;
+
+      if (result != 0)
+      {
+        var error = root.TryGetProperty("error", out var errorElement) ? errorElement.GetString() : null;
+        throw new PCloudApiException(result, $"pCloud did not send the login verification e-mail, code {result}: {error}");
+      }
+    }
+
+    private void SaveCredentials(LoginInfo loginInfo)
+    {
+      lock (credentialsFileLock)
+      {
+        StringHelper.EnsureDirectoryExists(filePath);
+        File.WriteAllText(filePath, JsonSerializer.Serialize(loginInfo));
+      }
+    }
+
+    #endregion
+
     #region ExecuteAction
 
     private async Task<TResult> ExecuteAction<TResult>
@@ -86,7 +156,7 @@ namespace PCloudClient
 
           // Retry a failed login on later calls instead of staying logged out until restart.
           if (!context.IsLoggedIn)
-            await context.LoginAsync(credentials);
+            await context.LoginAsync(credentials, RequestLoginCode, SaveCredentials);
         }
         else
         {
@@ -292,17 +362,15 @@ namespace PCloudClient
       var loginInfo = new LoginInfo()
       {
         Email = email,
-        Password = password
+        Password = password,
+        // Keep the installation's identity so pCloud keeps recognizing it.
+        DeviceId = credentials?.DeviceId
       };
 
-      var json = JsonSerializer.Serialize(loginInfo);
-
-
-      StringHelper.EnsureDirectoryExists(filePath);
-
-      File.WriteAllText(filePath, json);
+      SaveCredentials(loginInfo);
 
       credentials = loginInfo;
+      loginCodeDeclined = false;
     }
 
     #endregion

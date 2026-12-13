@@ -134,12 +134,12 @@ namespace PCloudClient.Protocol
       if (null == localCode)
       {
         if (null == remoteCode)
-          return new ApplicationException($"Operation failed, code { result }");
-        return new ApplicationException($"Operation failed, code { result }: { remoteCode }");
+          return new PCloudApiException(result, $"Operation failed, code { result }");
+        return new PCloudApiException(result, $"Operation failed, code { result }: { remoteCode }");
       }
       if (localCode == remoteCode)
-        return new ApplicationException($"Operation failed, code { result }: { localCode }");
-      return new ApplicationException($"Operation failed, code { result }: { localCode } / { remoteCode }");
+        return new PCloudApiException(result, $"Operation failed, code { result }: { localCode }");
+      return new PCloudApiException(result, $"Operation failed, code { result }: { localCode } / { remoteCode }");
     }
 
     /// <summary>Get property from the response</summary>

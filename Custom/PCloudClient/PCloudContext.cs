@@ -29,7 +29,13 @@ namespace PCloudClient
     private DateTime lastFailedLoginUtc = DateTime.MinValue;
 
     private SemaphoreSlim semaphoreSlim = new SemaphoreSlim(1, 1);
-    public async Task<bool> LoginAsync(LoginInfo credentials)
+
+    /// <param name="requestLoginCode">Asks pCloud to e-mail the login verification code and returns the code the user entered, or null.</param>
+    /// <param name="saveCredentials">Persists credentials after the auth token or device id changed.</param>
+    public async Task<bool> LoginAsync(
+      LoginInfo credentials,
+      Func<LoginInfo, Task<string>> requestLoginCode = null,
+      Action<LoginInfo> saveCredentials = null)
     {
       await semaphoreSlim.WaitAsync();
       try
@@ -37,9 +43,50 @@ namespace PCloudClient
         // Back off after a failure so concurrent or repeated calls do not trip pCloud's login rate limit.
         if (credentials != null && Connection == null && DateTime.UtcNow - lastFailedLoginUtc >= loginRetryDelay)
         {
+          // A saved token avoids a password login, which pCloud may answer with a new verification e-mail.
+          if (!string.IsNullOrEmpty(credentials.AuthToken))
+          {
+            Connection = await Connection.open(IsSsl, Host, credentials.AuthToken);
+
+            if (await Connection.verifyAuthToken())
+            {
+              IsLoggedIn = true;
+              return IsLoggedIn;
+            }
+
+            Connection.Dispose();
+            Connection = null;
+            credentials.AuthToken = null;
+            saveCredentials?.Invoke(credentials);
+          }
+
+          if (string.IsNullOrEmpty(credentials.DeviceId))
+          {
+            credentials.DeviceId = Guid.NewGuid().ToString("N");
+            saveCredentials?.Invoke(credentials);
+          }
+
           await OpenConnection();
 
-          await Connection.login(credentials.Email, credentials.Password);
+          try
+          {
+            await Connection.login(credentials.Email, credentials.Password, credentials.DeviceId);
+          }
+          catch (PCloudLoginCodeRequiredException) when (requestLoginCode != null)
+          {
+            var code = (await requestLoginCode(credentials))?.Trim();
+
+            if (string.IsNullOrEmpty(code))
+              throw;
+
+            await Connection.login(credentials.Email, credentials.Password, credentials.DeviceId, code);
+          }
+
+          if (!string.IsNullOrEmpty(Connection.authToken))
+          {
+            credentials.AuthToken = Connection.authToken;
+            saveCredentials?.Invoke(credentials);
+          }
 
           IsLoggedIn = true;
         }
@@ -89,10 +136,15 @@ namespace PCloudClient
 
     #endregion
 
-    public async void Dispose()
+    /// <summary>
+    /// Closes the connection without logging out: a server-side logout would invalidate the saved
+    /// auth token and force a new password login with another e-mailed verification code.
+    /// </summary>
+    public void Dispose()
     {
-      if (IsLoggedIn)
-        await Logout();
+      Connection?.Dispose();
+      Connection = null;
+      IsLoggedIn = false;
     }
   }
 }
