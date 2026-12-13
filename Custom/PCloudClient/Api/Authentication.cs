@@ -40,14 +40,16 @@ namespace PCloudClient.Api
 			if( conn.isAuthenticated )
 				await conn.logout();
 
-			string digest = await conn.getDigest();
-			string passwordDigest = Utils.Utils.sha1( password + Utils.Utils.sha1( email.ToLowerInvariant() ) + digest );
+			// pCloud no longer accepts digest/passworddigest logins: it ignores them and answers
+			// "1000 Log in required". Plain password login still works, so only send it encrypted.
+			if( !conn.isEncrypted )
+				throw new NotSupportedException( "pCloud login requires an encrypted (SSL) server connection." );
+
 			var req = new RequestBuilder( "userinfo" );
 			req.add( "getauth", 1L );
 			req.add( "logout", true );
 			req.add( "username", email );
-			req.add( "digest", digest );
-			req.add( "passworddigest", passwordDigest );
+			req.addSecret( "password", password );
 			// Set device global parameter
 			req.add( "device", deviceInfoString );
 			var response = await conn.send( req );

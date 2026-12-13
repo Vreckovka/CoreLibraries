@@ -82,14 +82,11 @@ namespace PCloudClient
 
         if (!permisionless)
         {
-          if (pCloudContextAuth == null)
-          {
-            pCloudContextAuth = new PCloudContext(ssl, host, logger);
+          context = pCloudContextAuth ??= new PCloudContext(ssl, host, logger);
 
-            await pCloudContextAuth.LoginAsync(credentials);
-          }
-
-          context = pCloudContextAuth;
+          // Retry a failed login on later calls instead of staying logged out until restart.
+          if (!context.IsLoggedIn)
+            await context.LoginAsync(credentials);
         }
         else
         {

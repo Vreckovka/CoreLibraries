@@ -25,13 +25,17 @@ namespace PCloudClient
     #region LoginAsync
 
 
+    private static readonly TimeSpan loginRetryDelay = TimeSpan.FromSeconds(30);
+    private DateTime lastFailedLoginUtc = DateTime.MinValue;
+
     private SemaphoreSlim semaphoreSlim = new SemaphoreSlim(1, 1);
     public async Task<bool> LoginAsync(LoginInfo credentials)
     {
       await semaphoreSlim.WaitAsync();
       try
       {
-        if (credentials != null && Connection == null)
+        // Back off after a failure so concurrent or repeated calls do not trip pCloud's login rate limit.
+        if (credentials != null && Connection == null && DateTime.UtcNow - lastFailedLoginUtc >= loginRetryDelay)
         {
           await OpenConnection();
 
@@ -44,6 +48,7 @@ namespace PCloudClient
       {
         logger.Log(ex);
 
+        lastFailedLoginUtc = DateTime.UtcNow;
         Connection?.Dispose();
         Connection = null;
         IsLoggedIn = false;
