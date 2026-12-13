@@ -161,11 +161,17 @@ namespace PCloudClient
 
             return result;
           }
+          // A refused request (e.g. 2003 access denied) leaves the shared connection usable; dropping it
+          // would fail every other request in flight. Only reconnect for broken connections or rejected logins.
+          catch (PCloudApiException ex) when (!IsAuthenticationFailure(ex))
+          {
+            logger.Log(ex);
+            return default;
+          }
           catch (Exception ex)
           {
             logger.Log(ex);
-            pCloudContextAuth?.Dispose();
-            pCloudContextAuth = null;
+            ResetContext(context);
             return default;
           }
         }
@@ -175,10 +181,24 @@ namespace PCloudClient
       catch (Exception ex)
       {
         logger.Log(ex);
-        pCloudContextAuth?.Dispose();
-        pCloudContextAuth = null;
+        ResetContext(pCloudContextAuth);
         return default;
       }
+    }
+
+    private static bool IsAuthenticationFailure(PCloudApiException ex)
+    {
+      return ex.Result == 1000 || ex.Result == 2000 || ex.Result == 2094 || ex.Result == 2095;
+    }
+
+    /// <summary>Drops the authenticated context unless another call already replaced it.</summary>
+    private void ResetContext(PCloudContext context)
+    {
+      if (context == null || context != pCloudContextAuth)
+        return;
+
+      pCloudContextAuth = null;
+      context.Dispose();
     }
 
     #endregion
@@ -527,22 +547,28 @@ namespace PCloudClient
 
     #region ReadFile
 
+    private static readonly HttpClient fileDownloadClient = new HttpClient();
+
     public async Task<MemoryStream> ReadFile(long id)
     {
-      var task = await ExecuteAction(async (conn) =>
+      // pCloud now refuses file_open (2003 access denied), so download the file through its link.
+      var link = await GetFileLink(id);
+
+      if (string.IsNullOrEmpty(link?.Link))
+        return null;
+
+      try
       {
-        var fd = await conn.createFile(id, FileMode.Open, FileAccess.Read);
+        var url = link.Link.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? "https://" + link.Link.Substring("http://".Length) : link.Link;
+        var data = await fileDownloadClient.GetByteArrayAsync(url);
 
-        var fileSize = await conn.getFileSize(fd);
-
-        MemoryStream msRead = new MemoryStream();
-
-        await conn.readFile(fd, msRead, fileSize.length);
-
-        return msRead;
-      });
-
-      return task == null ? null : await task;
+        return new MemoryStream(data, false);
+      }
+      catch (Exception ex)
+      {
+        logger.Log(ex);
+        return null;
+      }
     }
 
     #endregion
