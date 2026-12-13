@@ -79,6 +79,11 @@ namespace PCloudClient
             if (string.IsNullOrEmpty(code))
               throw;
 
+            // pCloud closes the idle connection while the user reads the e-mail, so log in on a new one.
+            Connection.Dispose();
+            Connection = null;
+            await OpenConnection();
+
             await Connection.login(credentials.Email, credentials.Password, credentials.DeviceId, code);
           }
 
