@@ -339,7 +339,7 @@ namespace SoundManagement
 
     private void VolumeCallBack_NotifyRecived(object sender, AudioEndpointVolumeCallbackEventArgs e)
     {
-      VSynchronizationContext.InvokeOnDispatcher(() =>
+      PostToUi(() =>
       {
         SetVolume(true, e.MasterVolume * 100);
         SetIsMuted(true, e.IsMuted);
@@ -348,11 +348,30 @@ namespace SoundManagement
 
     #endregion
 
+    #region PostToUi
+
+    /// <summary>
+    /// Queues work for the UI thread without waiting. Windows audio notification callbacks must not block:
+    /// while one waits for the UI thread, the audio service cannot serve that thread either, so VLC creating
+    /// its player on the UI thread during startup deadlocked with a device state change.
+    /// </summary>
+    private static void PostToUi(Action action)
+    {
+      var dispatcher = VSynchronizationContext.UIDispatcher;
+
+      if (dispatcher == null)
+        action();
+      else
+        dispatcher.BeginInvoke(action);
+    }
+
+    #endregion
+
     #region OnDeviceStateChanged
 
     public void OnDeviceStateChanged(string deviceId, DeviceState newState)
     {
-      VSynchronizationContext.InvokeOnDispatcher(() =>
+      PostToUi(() =>
       {
         if (newState == DeviceState.UnPlugged)
         {
@@ -373,7 +392,7 @@ namespace SoundManagement
 
     public void OnDeviceAdded(string pwstrDeviceId)
     {
-      RefreshAudioDevices();
+      PostToUi(RefreshAudioDevices);
     }
 
     #endregion
@@ -382,7 +401,7 @@ namespace SoundManagement
 
     public void OnDeviceRemoved(string deviceId)
     {
-      RefreshAudioDevices();
+      PostToUi(RefreshAudioDevices);
     }
 
     #endregion
@@ -391,7 +410,7 @@ namespace SoundManagement
 
     public void OnDefaultDeviceChanged(DataFlow flow, Role role, string defaultDeviceId)
     {
-      RefreshAudioDevices();
+      PostToUi(RefreshAudioDevices);
     }
 
     #endregion
