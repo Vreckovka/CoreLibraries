@@ -119,8 +119,12 @@ namespace PCloudClient
 
     #region ExecuteAction
 
+    /// <param name="retryLostConnection">
+    /// Repeat the action once on a new connection when the old one turns out to be dead. pCloud closes idle
+    /// connections, which only shows when the next request fails. Pass false for actions that must not run twice.
+    /// </param>
     private async Task<TResult> ExecuteAction<TResult>
-      (Func<Connection, TResult> action, bool permisionless = false)
+      (Func<Connection, TResult> action, bool permisionless = false, bool retryLostConnection = true)
     {
       try
       {
@@ -172,8 +176,12 @@ namespace PCloudClient
           {
             logger.Log(ex);
             ResetContext(context);
-            return default;
+
+            if (!retryLostConnection || permisionless || !IsConnectionLost(conn, ex))
+              return default;
           }
+
+          return await ExecuteAction(action, permisionless, false);
         }
 
         return default;
@@ -189,6 +197,12 @@ namespace PCloudClient
     private static bool IsAuthenticationFailure(PCloudApiException ex)
     {
       return ex.Result == 1000 || ex.Result == 2000 || ex.Result == 2094 || ex.Result == 2095;
+    }
+
+    private static bool IsConnectionLost(Connection conn, Exception ex)
+    {
+      // The connection is null or disposed when another request noticed the loss first.
+      return conn == null || conn.isDesynced || ex is IOException || ex is ObjectDisposedException || ex is DesyncException;
     }
 
     /// <summary>Drops the authenticated context unless another call already replaced it.</summary>
@@ -268,6 +282,7 @@ namespace PCloudClient
         var task = await ExecuteAction(async (conn) =>
         {
           var links = new List<KeyValuePair<long, PublicLink>>();
+          process.ProcessedCount = 0;
 
           try
           {
@@ -467,7 +482,7 @@ namespace PCloudClient
         await conn.CreateUploadLink(folderId, comment);
 
         return true;
-      });
+      }, retryLostConnection: false);
 
       return task == null ? false : await task;
     }
